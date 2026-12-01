@@ -155,3 +155,67 @@ impl TokenLyraEngine {
         Ok(res)
     }
 }
+
+const RULES_START: &str = "<!-- tokenlyra-rules:start -->";
+const RULES_END: &str = "<!-- tokenlyra-rules:end -->";
+
+const TOKENLYRA_AGENTS_BLOCK: &str = r#"<!-- tokenlyra-rules:start -->
+## TokenLyra Token-Saving Rules
+Prefer TokenLyra MCP tools to minimize context and token consumption:
+- Use `lyra_map` to explore architecture before reading individual files.
+- Use `lyra_skeleton` to inspect file structure/signatures and `lyra_symbol` to read only the target function/type.
+- Use `lyra_read` with `start_line`/`end_line` for targeted slices; rely on its built-in cache & diff on re-reads.
+- Use `lyra_grep` for regex searches and `lyra_run` / `lyra_filter` to compress verbose test or build logs.
+<!-- tokenlyra-rules:end -->"#;
+
+/// Initializes `AGENTS.md` in `dir` with idempotent TokenLyra instructions.
+pub fn init_workspace(dir: &Path) -> Result<PathBuf> {
+    let agents_path = dir.join("AGENTS.md");
+    let existing = if agents_path.exists() {
+        fs::read_to_string(&agents_path)?
+    } else {
+        String::new()
+    };
+
+    let updated = if let (Some(s), Some(e)) = (existing.find(RULES_START), existing.find(RULES_END)) {
+        let end_idx = e + RULES_END.len();
+        format!(
+            "{}{}{}",
+            &existing[..s],
+            TOKENLYRA_AGENTS_BLOCK,
+            &existing[end_idx..]
+        )
+    } else if existing.trim().is_empty() {
+        format!("{TOKENLYRA_AGENTS_BLOCK}\n")
+    } else {
+        format!("{}\n\n{TOKENLYRA_AGENTS_BLOCK}\n", existing.trim_end())
+    };
+
+    fs::write(&agents_path, updated)?;
+    Ok(agents_path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn init_workspace_is_idempotent_and_preserves_existing_rules() {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("tokenlyra_init_{nanos}"));
+        fs::create_dir_all(&dir).unwrap();
+        let agents = dir.join("AGENTS.md");
+        fs::write(&agents, "# Custom Rules\nKeep it clean.\n").unwrap();
+
+        init_workspace(&dir).unwrap();
+        init_workspace(&dir).unwrap();
+
+        let content = fs::read_to_string(&agents).unwrap();
+        assert!(content.contains("# Custom Rules"));
+        assert_eq!(content.matches(RULES_START).count(), 1);
+        assert_eq!(content.matches(RULES_END).count(), 1);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

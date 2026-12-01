@@ -43,17 +43,23 @@ cargo install --path .
 
 ## Antigravity MCP Configuration
 
-Add to your MCP config JSON:
+Add to `~/.gemini/config/mcp_config.json` (after running `cargo install --path .`):
 
 ```json
 {
   "mcpServers": {
     "tokenlyra": {
-      "command": "C:/path/to/tokenlyra-mcp.exe",
-      "args": ["--root", "C:/path/to/your/workspace"]
+      "command": "C:\\Users\\<you>\\.cargo\\bin\\tokenlyra-mcp.exe",
+      "args": []
     }
   }
 }
+```
+
+Then inside any project folder, run once to add TokenLyra rules to `AGENTS.md`:
+
+```bash
+tokenlyra-mcp init
 ```
 
 ## CLI Benchmark

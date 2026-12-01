@@ -2,13 +2,14 @@ use std::env;
 use std::path::PathBuf;
 use std::process;
 use tokenlyra_mcp::mcp::serve_stdio;
-use tokenlyra_mcp::TokenLyraEngine;
+use tokenlyra_mcp::{init_workspace, TokenLyraEngine};
 
 fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
     let mut root: Option<PathBuf> = None;
-    let mut allow_external = false;
+    let mut allow_external: Option<bool> = None;
     let mut bench_target: Option<String> = None;
+    let mut init_target: Option<String> = None;
 
     let mut i = 0usize;
     while i < args.len() {
@@ -22,7 +23,10 @@ fn main() {
                 return;
             }
             "--allow-external" => {
-                allow_external = true;
+                allow_external = Some(true);
+            }
+            "--strict-root" => {
+                allow_external = Some(false);
             }
             "--root" => {
                 i += 1;
@@ -31,6 +35,10 @@ fn main() {
                     process::exit(2);
                 }
                 root = Some(PathBuf::from(&args[i]));
+            }
+            "init" => {
+                i += 1;
+                init_target = Some(args.get(i).cloned().unwrap_or_else(|| ".".to_string()));
             }
             "bench" => {
                 i += 1;
@@ -45,8 +53,24 @@ fn main() {
         i += 1;
     }
 
+    if let Some(target) = init_target {
+        let dir = PathBuf::from(&target);
+        match init_workspace(&dir) {
+            Ok(path) => {
+                println!("Initialized TokenLyra rules in {}", path.display());
+                return;
+            }
+            Err(e) => {
+                eprintln!("Init error: {e}");
+                process::exit(1);
+            }
+        }
+    }
+
+    // When --root is omitted (e.g. args: [] in mcp_config.json), allow absolute workspace paths.
+    let eff_allow_external = allow_external.unwrap_or_else(|| root.is_none());
     let workspace = root.unwrap_or_else(|| env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
-    let mut engine = TokenLyraEngine::new(workspace, allow_external);
+    let mut engine = TokenLyraEngine::new(workspace, eff_allow_external);
 
     if let Some(target) = bench_target {
         run_bench(&mut engine, &target);
@@ -108,11 +132,13 @@ fn print_help() {
 
 USAGE:
   tokenlyra-mcp [OPTIONS]
+  tokenlyra-mcp init [PATH]
   tokenlyra-mcp bench [PATH]
 
 OPTIONS:
   --root <PATH>       Workspace root directory (default: current directory)
   --allow-external    Allow reading paths outside the workspace root
+  --strict-root       Restrict file access strictly inside --root
   -h, --help          Show this help message
   -V, --version       Show version"
         ,
