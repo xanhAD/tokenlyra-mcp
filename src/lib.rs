@@ -1,3 +1,17 @@
+//! # TokenLyra (`tokenlyra-mcp`)
+//!
+//! Local-first MCP server and Rust library for cutting LLM context and token usage.
+//!
+//! ## Library Usage
+//!
+//! ```rust
+//! use tokenlyra_mcp::{filter::FilterOptions, TokenLyraEngine};
+//!
+//! let mut engine = TokenLyraEngine::new(".", false);
+//! let res = engine.filter_text("test a ... ok\ntest b ... ok\n", FilterOptions::default());
+//! assert!(res.content.contains("2 passing tests collapsed"));
+//! ```
+
 pub mod cache;
 pub mod error;
 pub mod filter;
@@ -9,7 +23,9 @@ pub mod tokenizer;
 
 use crate::cache::{ReadOptions, ReadResult, SmartReader};
 use crate::error::{LyraError, Result};
-use crate::filter::{compress_output, run_command_smart, CommandRunResult, FilterOptions, FilterResult};
+use crate::filter::{
+    compress_output, run_command_smart, CommandRunResult, FilterOptions, FilterResult,
+};
 use crate::path_util::{display_rel_path, is_probably_binary, resolve_path};
 use crate::repo::{dir_tree, grep_compact, repo_map, RepoQueryResult};
 use crate::skeleton::{extract_skeleton, extract_symbol, SkeletonResult};
@@ -59,7 +75,8 @@ impl TokenLyraEngine {
     pub fn read_file(&mut self, path: &str, opts: ReadOptions) -> Result<ReadResult> {
         let resolved = resolve_path(&self.root, Some(path), self.allow_external)?;
         let res = self.reader.read(&self.root, &resolved, opts)?;
-        self.tracker.record("lyra_read", res.raw_tokens, res.delivered_tokens);
+        self.tracker
+            .record("lyra_read", res.raw_tokens, res.delivered_tokens);
         Ok(res)
     }
 
@@ -86,7 +103,9 @@ impl TokenLyraEngine {
         let resolved = resolve_path(&self.root, Some(path), self.allow_external)?;
         let bytes = fs::read(&resolved)?;
         if is_probably_binary(&bytes) {
-            return Err(LyraError::InvalidInput("cannot inspect binary file".to_string()));
+            return Err(LyraError::InvalidInput(
+                "cannot inspect binary file".to_string(),
+            ));
         }
         let text = String::from_utf8_lossy(&bytes);
         let raw_tokens = estimate_tokens(&text);
@@ -177,7 +196,8 @@ pub fn init_workspace(dir: &Path) -> Result<PathBuf> {
         String::new()
     };
 
-    let updated = if let (Some(s), Some(e)) = (existing.find(RULES_START), existing.find(RULES_END)) {
+    let updated = if let (Some(s), Some(e)) = (existing.find(RULES_START), existing.find(RULES_END))
+    {
         let end_idx = e + RULES_END.len();
         format!(
             "{}{}{}",
@@ -202,7 +222,10 @@ mod tests {
 
     #[test]
     fn init_workspace_is_idempotent_and_preserves_existing_rules() {
-        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
         let dir = std::env::temp_dir().join(format!("tokenlyra_init_{nanos}"));
         fs::create_dir_all(&dir).unwrap();
         let agents = dir.join("AGENTS.md");

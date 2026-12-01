@@ -120,7 +120,10 @@ fn handle_request(
         "tools/list" => ok_resp(id, json!({ "tools": tool_definitions() })),
         "tools/call" => {
             let name = params.get("name").and_then(|v| v.as_str()).unwrap_or("");
-            let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
+            let args = params
+                .get("arguments")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
             match call_tool(engine, name, &args) {
                 Ok(text) => ok_resp(
                     id,
@@ -245,13 +248,13 @@ fn req_str(args: &Value, key: &str) -> Result<String> {
 }
 
 fn opt_str(args: &Value, key: &str) -> Option<String> {
-    args.get(key).and_then(|v| v.as_str()).map(|s| s.to_string())
+    args.get(key)
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string())
 }
 
 fn opt_usize(args: &Value, key: &str) -> Option<usize> {
-    args.get(key)
-        .and_then(|v| v.as_u64())
-        .map(|n| n as usize)
+    args.get(key).and_then(|v| v.as_u64()).map(|n| n as usize)
 }
 
 fn opt_bool(args: &Value, key: &str) -> Option<bool> {

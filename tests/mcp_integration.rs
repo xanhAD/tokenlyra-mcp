@@ -6,7 +6,10 @@ use tokenlyra_mcp::TokenLyraEngine;
 
 #[test]
 fn full_mcp_jsonrpc_workflow() {
-    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
     let root = std::env::temp_dir().join(format!("tokenlyra_e2e_{nanos}"));
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(
@@ -40,7 +43,11 @@ pub struct Engine {
     assert_eq!(init["result"]["serverInfo"]["name"], "tokenlyra-mcp");
 
     // 2. Notification produces no response
-    assert!(handle_json_line(&mut engine, r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).is_none());
+    assert!(handle_json_line(
+        &mut engine,
+        r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#
+    )
+    .is_none());
 
     // 3. Skeleton reduces body
     let skel: Value = serde_json::from_str(
@@ -77,7 +84,10 @@ pub struct Engine {
         .unwrap(),
     )
     .unwrap();
-    assert!(r1["result"]["content"][0]["text"].as_str().unwrap().contains("pub struct Engine"));
+    assert!(r1["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("pub struct Engine"));
 
     let r2: Value = serde_json::from_str(
         &handle_json_line(
@@ -87,7 +97,10 @@ pub struct Engine {
         .unwrap(),
     )
     .unwrap();
-    assert!(r2["result"]["content"][0]["text"].as_str().unwrap().contains("CACHED UNCHANGED"));
+    assert!(r2["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("CACHED UNCHANGED"));
 
     // 6. Stats show saved tokens
     let stats: Value = serde_json::from_str(

@@ -108,10 +108,7 @@ pub fn extract_symbol(path: &Path, text: &str, query: &str) -> Option<String> {
     let lines: Vec<&str> = text.lines().collect();
     let q_lower = query.to_ascii_lowercase();
 
-    let mut exact: Vec<&SymbolInfo> = symbols
-        .iter()
-        .filter(|s| s.name == query)
-        .collect();
+    let mut exact: Vec<&SymbolInfo> = symbols.iter().filter(|s| s.name == query).collect();
     if exact.is_empty() {
         exact = symbols
             .iter()
@@ -190,7 +187,10 @@ fn skeleton_braced(text: &str, lang: Language) -> String {
                         sig
                     ));
                 } else {
-                    out.push(format!("{}|{line} {{ /* {body_lines} lines */ }}", start_idx + 1));
+                    out.push(format!(
+                        "{}|{line} {{ /* {body_lines} lines */ }}",
+                        start_idx + 1
+                    ));
                 }
                 depth = scan_depth;
                 i = j;
@@ -240,8 +240,8 @@ fn skeleton_python(text: &str) -> String {
             while sig_end + 1 < lines.len() && !lines[sig_end].trim_end().ends_with(':') {
                 sig_end += 1;
             }
-            for k in sig_start..=sig_end {
-                out.push(format!("{}|{}", k + 1, lines[k]));
+            for (k, sig_line) in lines.iter().enumerate().take(sig_end + 1).skip(sig_start) {
+                out.push(format!("{}|{sig_line}", k + 1));
             }
             let mut j = sig_end + 1;
             // Include single-line docstring if present
@@ -519,7 +519,9 @@ fn compute_brace_deltas(lines: &[&str]) -> Vec<(i32, i32)> {
 fn is_import_line(trimmed: &str, lang: Language) -> bool {
     match lang {
         Language::Rust => trimmed.starts_with("use "),
-        Language::TypeScript => trimmed.starts_with("import ") || trimmed.starts_with("export type "),
+        Language::TypeScript => {
+            trimmed.starts_with("import ") || trimmed.starts_with("export type ")
+        }
         Language::Go => trimmed.starts_with("import "),
         Language::CLike => {
             trimmed.starts_with("#include ")
@@ -557,7 +559,12 @@ fn is_collapsible_fn(trimmed: &str, lang: Language) -> bool {
             stripped.starts_with("function ")
                 || stripped.starts_with("async function ")
                 || trimmed.contains("=> {")
-                || (trimmed.contains('(') && trimmed.ends_with('{') && !trimmed.starts_with("if ") && !trimmed.starts_with("for ") && !trimmed.starts_with("while ") && !trimmed.starts_with("switch "))
+                || (trimmed.contains('(')
+                    && trimmed.ends_with('{')
+                    && !trimmed.starts_with("if ")
+                    && !trimmed.starts_with("for ")
+                    && !trimmed.starts_with("while ")
+                    && !trimmed.starts_with("switch "))
         }
         Language::Go => stripped.starts_with("func "),
         Language::CLike => {
@@ -663,7 +670,9 @@ fn extract_ident(s: &str) -> String {
 }
 
 fn leading_indent(line: &str) -> usize {
-    line.bytes().take_while(|b| *b == b' ' || *b == b'\t').count()
+    line.bytes()
+        .take_while(|b| *b == b' ' || *b == b'\t')
+        .count()
 }
 
 #[cfg(test)]
@@ -689,12 +698,20 @@ pub struct Config {
 }
 "#;
         let res = extract_skeleton(Path::new("demo.rs"), src, 200);
-        assert!(res.content.contains("pub fn alpha(x: i32) -> i32 { /* 4 lines */ }"));
+        assert!(res
+            .content
+            .contains("pub fn alpha(x: i32) -> i32 { /* 4 lines */ }"));
         assert!(res.content.contains("pub struct Config"));
         assert!(res.content.contains("pub port: u16"));
         assert!(!res.content.contains("let b = a * 2;"));
-        assert!(res.symbols.iter().any(|s| s.name == "alpha" && s.kind == "fn"));
-        assert!(res.symbols.iter().any(|s| s.name == "Config" && s.kind == "struct"));
+        assert!(res
+            .symbols
+            .iter()
+            .any(|s| s.name == "alpha" && s.kind == "fn"));
+        assert!(res
+            .symbols
+            .iter()
+            .any(|s| s.name == "Config" && s.kind == "struct"));
     }
 
     #[test]

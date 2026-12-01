@@ -57,11 +57,7 @@ pub fn estimate_tokens(text: &str) -> usize {
                 if next.is_ascii_alphanumeric() || next == '_' {
                     chars.next();
                     len += 1;
-                    if next == '_' {
-                        subwords += 1;
-                        prev_lower = false;
-                        prev_digit = false;
-                    } else if next.is_ascii_uppercase() && prev_lower {
+                    if next == '_' || (next.is_ascii_uppercase() && prev_lower) {
                         subwords += 1;
                         prev_lower = false;
                         prev_digit = false;
@@ -222,9 +218,10 @@ mod tests {
     #[test]
     fn estimates_empty_and_code() {
         assert_eq!(estimate_tokens(""), 0);
-        let code = "pub fn compute_token_budget(max_items: usize) -> usize {\n    max_items * 2\n}\n";
+        let code =
+            "pub fn compute_token_budget(max_items: usize) -> usize {\n    max_items * 2\n}\n";
         let est = estimate_tokens(code);
-        assert!(est >= 12 && est <= 28, "unexpected estimate: {est}");
+        assert!((12..=28).contains(&est), "unexpected estimate: {est}");
     }
 
     #[test]

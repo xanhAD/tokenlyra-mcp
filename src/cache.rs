@@ -111,7 +111,10 @@ impl SmartReader {
 
         let max_lines = opts.max_lines.max(1);
         let eff_start = opts.start_line.unwrap_or(1).clamp(1, total_lines);
-        let req_end = opts.end_line.unwrap_or(total_lines).clamp(eff_start, total_lines);
+        let req_end = opts
+            .end_line
+            .unwrap_or(total_lines)
+            .clamp(eff_start, total_lines);
         let eff_end = req_end.min(eff_start + max_lines - 1);
 
         if !opts.force {
@@ -131,8 +134,11 @@ impl SmartReader {
                 }
 
                 if cached.text != text && opts.start_line.is_none() && opts.end_line.is_none() {
-                    if let Some(diff_msg) = build_compact_diff(&rel, &cached.text, &text, total_lines) {
-                        let slice_preview = format_slice(&rel, &lines, eff_start, eff_end, total_lines, false);
+                    if let Some(diff_msg) =
+                        build_compact_diff(&rel, &cached.text, &text, total_lines)
+                    {
+                        let slice_preview =
+                            format_slice(&rel, &lines, eff_start, eff_end, total_lines, false);
                         let diff_tokens = estimate_tokens(&diff_msg);
                         let slice_tokens = estimate_tokens(&slice_preview);
                         if diff_tokens * 4 < slice_tokens * 3 {
@@ -198,12 +204,19 @@ fn format_slice(
     }
 
     let mut out = format!("[{rel} L{start}-{end}/{total_lines}]\n");
-    for idx in (start - 1)..end.min(lines.len()) {
+    for (idx, line) in lines
+        .iter()
+        .enumerate()
+        .take(end.min(lines.len()))
+        .skip(start - 1)
+    {
         let line_no = idx + 1;
-        let line = lines[idx];
         if !force && line.chars().count() > MAX_LINE_CHARS {
             let truncated: String = line.chars().take(MAX_LINE_CHARS).collect();
-            out.push_str(&format!("{line_no}|{truncated}...[+{} chars]\n", line.chars().count() - MAX_LINE_CHARS));
+            out.push_str(&format!(
+                "{line_no}|{truncated}...[+{} chars]\n",
+                line.chars().count() - MAX_LINE_CHARS
+            ));
         } else {
             out.push_str(&format!("{line_no}|{line}\n"));
         }

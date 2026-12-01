@@ -69,7 +69,8 @@ fn main() {
 
     // When --root is omitted (e.g. args: [] in mcp_config.json), allow absolute workspace paths.
     let eff_allow_external = allow_external.unwrap_or_else(|| root.is_none());
-    let workspace = root.unwrap_or_else(|| env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let workspace =
+        root.unwrap_or_else(|| env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
     let mut engine = TokenLyraEngine::new(workspace, eff_allow_external);
 
     if let Some(target) = bench_target {
@@ -140,8 +141,7 @@ OPTIONS:
   --allow-external    Allow reading paths outside the workspace root
   --strict-root       Restrict file access strictly inside --root
   -h, --help          Show this help message
-  -V, --version       Show version"
-        ,
+  -V, --version       Show version",
         env!("CARGO_PKG_VERSION")
     );
 }

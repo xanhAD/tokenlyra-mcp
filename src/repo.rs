@@ -19,7 +19,12 @@ pub struct RepoQueryResult {
 }
 
 /// Builds a compact gitignore-aware directory tree within an entry budget.
-pub fn dir_tree(root: &Path, target: &Path, max_depth: usize, max_entries: usize) -> RepoQueryResult {
+pub fn dir_tree(
+    root: &Path,
+    target: &Path,
+    max_depth: usize,
+    max_entries: usize,
+) -> RepoQueryResult {
     let mut entries: Vec<(String, bool, u64)> = Vec::new();
     let walker = WalkBuilder::new(target)
         .hidden(true)
@@ -50,7 +55,11 @@ pub fn dir_tree(root: &Path, target: &Path, max_depth: usize, max_entries: usize
     }
 
     let root_label = display_rel_path(root, target);
-    let header = if root_label.is_empty() { ".".to_string() } else { root_label };
+    let header = if root_label.is_empty() {
+        ".".to_string()
+    } else {
+        root_label
+    };
     let mut out = format!("{header}/\n");
     for (rel, is_dir, size) in &entries {
         let depth = rel.matches('/').count();
@@ -63,7 +72,10 @@ pub fn dir_tree(root: &Path, target: &Path, max_depth: usize, max_entries: usize
         }
     }
     if total_seen > entries.len() {
-        out.push_str(&format!("  ... (+{} more entries)", total_seen - entries.len()));
+        out.push_str(&format!(
+            "  ... (+{} more entries)",
+            total_seen - entries.len()
+        ));
     }
 
     let content = out.trim_end().to_string();
@@ -259,10 +271,17 @@ mod tests {
 
     #[test]
     fn groups_grep_matches_by_file() {
-        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
         let dir = std::env::temp_dir().join(format!("tokenlyra_repo_{nanos}"));
         fs::create_dir_all(dir.join("src")).unwrap();
-        fs::write(dir.join("src/a.rs"), "pub fn alpha() {}\npub fn beta() {}\n").unwrap();
+        fs::write(
+            dir.join("src/a.rs"),
+            "pub fn alpha() {}\npub fn beta() {}\n",
+        )
+        .unwrap();
         fs::write(dir.join("src/b.rs"), "fn alpha_helper() {}\n").unwrap();
 
         let res = grep_compact(&dir, &dir, "alpha", false, 20).unwrap();

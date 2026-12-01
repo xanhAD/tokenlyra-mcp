@@ -109,7 +109,9 @@ pub fn run_command_smart(
 ) -> Result<CommandRunResult> {
     let cmd_trimmed = command.trim();
     if cmd_trimmed.is_empty() {
-        return Err(LyraError::InvalidInput("command cannot be empty".to_string()));
+        return Err(LyraError::InvalidInput(
+            "command cannot be empty".to_string(),
+        ));
     }
 
     let mut child = build_shell_command(cmd_trimmed)
@@ -160,7 +162,11 @@ pub fn run_command_smart(
         (true, true) => String::new(),
         (false, true) => stdout_str.into_owned(),
         (true, false) => stderr_str.into_owned(),
-        (false, false) => format!("{}\n[stderr]\n{}", stdout_str.trim_end(), stderr_str.trim_end()),
+        (false, false) => format!(
+            "{}\n[stderr]\n{}",
+            stdout_str.trim_end(),
+            stderr_str.trim_end()
+        ),
     };
 
     let exit_code = status.code().unwrap_or(-1);
@@ -273,14 +279,22 @@ fn summarize_json_value(val: &Value, depth: usize) -> Value {
         Value::Array(items) => {
             let keep = if depth == 0 { 5 } else { 3 };
             if items.len() <= keep {
-                Value::Array(items.iter().map(|v| summarize_json_value(v, depth + 1)).collect())
+                Value::Array(
+                    items
+                        .iter()
+                        .map(|v| summarize_json_value(v, depth + 1))
+                        .collect(),
+                )
             } else {
                 let mut out: Vec<Value> = items
                     .iter()
                     .take(keep)
                     .map(|v| summarize_json_value(v, depth + 1))
                     .collect();
-                out.push(Value::String(format!("... (+{} more items)", items.len() - keep)));
+                out.push(Value::String(format!(
+                    "... (+{} more items)",
+                    items.len() - keep
+                )));
                 Value::Array(out)
             }
         }
@@ -362,13 +376,17 @@ fn compress_build_logs(text: &str) -> String {
             continue;
         }
         if skipped_progress > 0 {
-            out.push(format!("[{skipped_progress} build progress lines collapsed]"));
+            out.push(format!(
+                "[{skipped_progress} build progress lines collapsed]"
+            ));
             skipped_progress = 0;
         }
         out.push(line.to_string());
     }
     if skipped_progress > 0 {
-        out.push(format!("[{skipped_progress} build progress lines collapsed]"));
+        out.push(format!(
+            "[{skipped_progress} build progress lines collapsed]"
+        ));
     }
 
     collapse_repeats(&out.join("\n"))
