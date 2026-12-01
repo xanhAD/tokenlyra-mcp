@@ -1,0 +1,6 @@
+/target
+Cargo.lock
+.tokenlyra/
+*.log
+.DS_Store
+Thumbs.db
