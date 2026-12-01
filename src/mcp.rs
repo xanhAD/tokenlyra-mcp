@@ -66,7 +66,6 @@ pub fn serve_stdio(engine: &mut TokenLyraEngine) -> Result<()> {
             }
         };
 
-        // Notifications have no id and expect no response.
         let Some(id) = req.id else {
             continue;
         };
@@ -170,6 +169,7 @@ fn call_tool(engine: &mut TokenLyraEngine, name: &str, args: &Value) -> Result<S
                 start_line: opt_usize(args, "start_line"),
                 end_line: opt_usize(args, "end_line"),
                 max_lines: opt_usize(args, "max_lines").unwrap_or(250),
+                query: opt_str(args, "query"),
                 force: opt_bool(args, "force").unwrap_or(false),
             };
             Ok(engine.read_file(&path, opts)?.content)
@@ -180,9 +180,18 @@ fn call_tool(engine: &mut TokenLyraEngine, name: &str, args: &Value) -> Result<S
             Ok(engine.skeleton(&path, max_lines)?.content)
         }
         "lyra_symbol" => {
-            let path = req_str(args, "path")?;
             let symbol = req_str(args, "symbol")?;
-            engine.find_symbol(&path, &symbol)
+            let path = opt_str(args, "path");
+            let exact = opt_bool(args, "exact").unwrap_or(false);
+            engine.find_symbol(path.as_deref(), &symbol, exact)
+        }
+        "lyra_refs" => {
+            let symbol = req_str(args, "symbol")?;
+            let path = opt_str(args, "path");
+            let max_results = opt_usize(args, "max_results").unwrap_or(30);
+            Ok(engine
+                .find_refs(&symbol, path.as_deref(), max_results)?
+                .content)
         }
         "lyra_grep" => {
             let pattern = req_str(args, "pattern")?;
@@ -229,7 +238,7 @@ fn call_tool(engine: &mut TokenLyraEngine, name: &str, args: &Value) -> Result<S
         "lyra_stats" => {
             if opt_bool(args, "reset").unwrap_or(false) {
                 engine.reset_stats();
-                Ok("TokenLyra stats and file cache reset.".to_string())
+                Ok("TokenLyra stats and L1/L2 cache reset.".to_string())
             } else {
                 Ok(engine.format_stats())
             }
@@ -266,7 +275,7 @@ fn tool_definitions() -> Value {
     json!([
         {
             "name": "lyra_read",
-            "description": "Cached file reader. Returns line slice, unchanged marker, or diff on edits.",
+            "description": "Cached file reader with line slicing, lockfile query shield, unchanged marker, and auto-diff.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -274,6 +283,7 @@ fn tool_definitions() -> Value {
                     "start_line": { "type": "integer", "minimum": 1 },
                     "end_line": { "type": "integer", "minimum": 1 },
                     "max_lines": { "type": "integer", "minimum": 1 },
+                    "query": { "type": "string" },
                     "force": { "type": "boolean" }
                 },
                 "required": ["path"]
@@ -293,14 +303,28 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "lyra_symbol",
-            "description": "Extract a specific function, struct, or class body by name.",
+            "description": "Find and extract a function, struct, or class by name (in a file, or globally if path omitted).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
+                    "symbol": { "type": "string" },
                     "path": { "type": "string" },
-                    "symbol": { "type": "string" }
+                    "exact": { "type": "boolean" }
                 },
-                "required": ["path", "symbol"]
+                "required": ["symbol"]
+            }
+        },
+        {
+            "name": "lyra_refs",
+            "description": "Find callers, imports, and usages of a symbol before refactoring.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "symbol": { "type": "string" },
+                    "path": { "type": "string" },
+                    "max_results": { "type": "integer", "minimum": 1 }
+                },
+                "required": ["symbol"]
             }
         },
         {
@@ -319,7 +343,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "lyra_map",
-            "description": "Token-budgeted repository symbol map or compact directory tree.",
+            "description": "Centrality-ranked symbol map or compact directory tree.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -360,7 +384,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "lyra_stats",
-            "description": "Report or reset TokenLyra session token savings.",
+            "description": "Report or reset TokenLyra token savings and cache.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -385,7 +409,7 @@ mod tests {
         let list_req = r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#;
         let list_resp = handle_json_line(&mut engine, list_req).unwrap();
         assert!(list_resp.contains("lyra_read"));
-        assert!(list_resp.contains("lyra_skeleton"));
+        assert!(list_resp.contains("lyra_refs"));
         assert!(list_resp.contains("lyra_stats"));
     }
 }

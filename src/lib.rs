@@ -18,6 +18,7 @@ pub mod filter;
 pub mod mcp;
 pub mod path_util;
 pub mod repo;
+pub mod setup;
 pub mod skeleton;
 pub mod tokenizer;
 
@@ -27,13 +28,16 @@ use crate::filter::{
     compress_output, run_command_smart, CommandRunResult, FilterOptions, FilterResult,
 };
 use crate::path_util::{display_rel_path, is_probably_binary, resolve_path};
-use crate::repo::{dir_tree, grep_compact, repo_map, RepoQueryResult};
+use crate::repo::{
+    dir_tree, find_references, find_symbol_global, grep_compact, repo_map, RepoQueryResult,
+};
+use crate::setup::{default_cache_dir, default_stats_path};
 use crate::skeleton::{extract_skeleton, extract_symbol, SkeletonResult};
 use crate::tokenizer::{estimate_tokens, SavingsSummary, SavingsTracker};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// High-level facade combining TokenLyra's file cache, skeletonizer, compressor, and stats tracker.
+/// High-level facade combining TokenLyra's L1/L2 cache, skeletonizer, compressor, and stats tracker.
 #[derive(Debug)]
 pub struct TokenLyraEngine {
     root: PathBuf,
@@ -43,7 +47,7 @@ pub struct TokenLyraEngine {
 }
 
 impl TokenLyraEngine {
-    /// Creates a new engine anchored at `root`.
+    /// Creates an isolated in-memory engine anchored at `root` (ideal for tests and library embedding).
     pub fn new(root: impl Into<PathBuf>, allow_external: bool) -> Self {
         let root_path = root.into();
         let canon = fs::canonicalize(&root_path).unwrap_or(root_path);
@@ -52,6 +56,24 @@ impl TokenLyraEngine {
             allow_external,
             reader: SmartReader::new(),
             tracker: SavingsTracker::new(),
+        }
+    }
+
+    /// Creates an engine backed by persistent `~/.tokenlyra/` cache and lifetime stats.
+    pub fn new_persistent(root: impl Into<PathBuf>, allow_external: bool) -> Self {
+        let root_path = root.into();
+        let canon = fs::canonicalize(&root_path).unwrap_or(root_path);
+        let reader = default_cache_dir()
+            .map(SmartReader::with_disk_cache)
+            .unwrap_or_default();
+        let tracker = default_stats_path()
+            .map(SavingsTracker::with_persistence)
+            .unwrap_or_default();
+        Self {
+            root: canon,
+            allow_external,
+            reader,
+            tracker,
         }
     }
 
@@ -99,25 +121,52 @@ impl TokenLyraEngine {
         Ok(res)
     }
 
-    pub fn find_symbol(&mut self, path: &str, symbol: &str) -> Result<String> {
-        let resolved = resolve_path(&self.root, Some(path), self.allow_external)?;
-        let bytes = fs::read(&resolved)?;
-        if is_probably_binary(&bytes) {
-            return Err(LyraError::InvalidInput(
-                "cannot inspect binary file".to_string(),
-            ));
+    /// Finds a symbol in a specific `path`, or globally across the workspace when `path` is `None`.
+    pub fn find_symbol(&mut self, path: Option<&str>, symbol: &str, exact: bool) -> Result<String> {
+        if let Some(p) = path.filter(|s| !s.trim().is_empty()) {
+            let resolved = resolve_path(&self.root, Some(p), self.allow_external)?;
+            if resolved.is_file() {
+                let bytes = fs::read(&resolved)?;
+                if is_probably_binary(&bytes) {
+                    return Err(LyraError::InvalidInput(
+                        "cannot inspect binary file".to_string(),
+                    ));
+                }
+                let text = String::from_utf8_lossy(&bytes);
+                let raw_tokens = estimate_tokens(&text);
+                let rel = display_rel_path(&self.root, &resolved);
+                let content = match extract_symbol(&resolved, &text, symbol) {
+                    Some(found) => format!("[{rel}]\n{found}"),
+                    None => format!("[symbol '{symbol}' not found in {rel}]"),
+                };
+                let delivered_tokens = estimate_tokens(&content);
+                self.tracker
+                    .record("lyra_symbol", raw_tokens, delivered_tokens);
+                return Ok(content);
+            }
+            let res = find_symbol_global(&self.root, &resolved, symbol, exact);
+            self.tracker
+                .record("lyra_symbol", res.raw_tokens, res.delivered_tokens);
+            return Ok(res.content);
         }
-        let text = String::from_utf8_lossy(&bytes);
-        let raw_tokens = estimate_tokens(&text);
-        let rel = display_rel_path(&self.root, &resolved);
-        let content = match extract_symbol(&resolved, &text, symbol) {
-            Some(found) => format!("[{rel}]\n{found}"),
-            None => format!("[symbol '{symbol}' not found in {rel}]"),
-        };
-        let delivered_tokens = estimate_tokens(&content);
+
+        let res = find_symbol_global(&self.root, &self.root, symbol, exact);
         self.tracker
-            .record("lyra_symbol", raw_tokens, delivered_tokens);
-        Ok(content)
+            .record("lyra_symbol", res.raw_tokens, res.delivered_tokens);
+        Ok(res.content)
+    }
+
+    pub fn find_refs(
+        &mut self,
+        symbol: &str,
+        path: Option<&str>,
+        max_results: usize,
+    ) -> Result<RepoQueryResult> {
+        let target = resolve_path(&self.root, path, self.allow_external)?;
+        let res = find_references(&self.root, &target, symbol, max_results)?;
+        self.tracker
+            .record("lyra_refs", res.raw_tokens, res.delivered_tokens);
+        Ok(res)
     }
 
     pub fn grep(
@@ -175,44 +224,13 @@ impl TokenLyraEngine {
     }
 }
 
-const RULES_START: &str = "<!-- tokenlyra-rules:start -->";
-const RULES_END: &str = "<!-- tokenlyra-rules:end -->";
-
-const TOKENLYRA_AGENTS_BLOCK: &str = r#"<!-- tokenlyra-rules:start -->
-## TokenLyra Token-Saving Rules
-Prefer TokenLyra MCP tools to minimize context and token consumption:
-- Use `lyra_map` to explore architecture before reading individual files.
-- Use `lyra_skeleton` to inspect file structure/signatures and `lyra_symbol` to read only the target function/type.
-- Use `lyra_read` with `start_line`/`end_line` for targeted slices; rely on its built-in cache & diff on re-reads.
-- Use `lyra_grep` for regex searches and `lyra_run` / `lyra_filter` to compress verbose test or build logs.
-<!-- tokenlyra-rules:end -->"#;
-
-/// Initializes `AGENTS.md` in `dir` with idempotent TokenLyra instructions.
+/// Initializes `AGENTS.md` (or existing rule files) in `dir` with idempotent TokenLyra instructions.
 pub fn init_workspace(dir: &Path) -> Result<PathBuf> {
-    let agents_path = dir.join("AGENTS.md");
-    let existing = if agents_path.exists() {
-        fs::read_to_string(&agents_path)?
-    } else {
-        String::new()
-    };
-
-    let updated = if let (Some(s), Some(e)) = (existing.find(RULES_START), existing.find(RULES_END))
-    {
-        let end_idx = e + RULES_END.len();
-        format!(
-            "{}{}{}",
-            &existing[..s],
-            TOKENLYRA_AGENTS_BLOCK,
-            &existing[end_idx..]
-        )
-    } else if existing.trim().is_empty() {
-        format!("{TOKENLYRA_AGENTS_BLOCK}\n")
-    } else {
-        format!("{}\n\n{TOKENLYRA_AGENTS_BLOCK}\n", existing.trim_end())
-    };
-
-    fs::write(&agents_path, updated)?;
-    Ok(agents_path)
+    let paths = setup::activate_project_rules(dir, false)?;
+    Ok(paths
+        .into_iter()
+        .next()
+        .unwrap_or_else(|| dir.join("AGENTS.md")))
 }
 
 #[cfg(test)]
@@ -236,8 +254,8 @@ mod tests {
 
         let content = fs::read_to_string(&agents).unwrap();
         assert!(content.contains("# Custom Rules"));
-        assert_eq!(content.matches(RULES_START).count(), 1);
-        assert_eq!(content.matches(RULES_END).count(), 1);
+        assert_eq!(content.matches("<!-- tokenlyra-rules:start -->").count(), 1);
+        assert_eq!(content.matches("<!-- tokenlyra-rules:end -->").count(), 1);
 
         let _ = fs::remove_dir_all(&dir);
     }

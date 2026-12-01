@@ -1,6 +1,6 @@
 [package]
 name = "tokenlyra-mcp"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 authors = ["xanhAD <tnhuthao919@gmail.com>"]
 description = "Local-first MCP server and Rust library that drastically reduces LLM token consumption for Antigravity and AI coding assistants"

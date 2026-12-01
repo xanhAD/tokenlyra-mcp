@@ -1,11 +1,12 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
 
 /// Fast, subword-aware token estimator tuned for source code, JSON, and natural language.
 ///
-/// Avoids shipping multi-megabyte BPE tables while staying close to cl100k/o200k counts
-/// by splitting identifiers on camelCase/snake_case boundaries, counting punctuation
-/// clusters, indentation runs, and multi-byte UTF-8 characters.
+/// Splits identifiers on camelCase/snake_case boundaries and counts punctuation clusters,
+/// indentation runs, and multi-byte UTF-8 characters without bundling megabyte BPE tables.
 pub fn estimate_tokens(text: &str) -> usize {
     if text.is_empty() {
         return 0;
@@ -17,7 +18,6 @@ pub fn estimate_tokens(text: &str) -> usize {
     while let Some(ch) = chars.next() {
         if ch == '\n' {
             tokens += 1;
-            // Collapse leading indentation spaces/tabs into ~1 token per 4 spaces
             let mut indent = 0usize;
             while let Some(&next) = chars.peek() {
                 if next == ' ' {
@@ -34,7 +34,6 @@ pub fn estimate_tokens(text: &str) -> usize {
                 tokens += indent.div_ceil(4);
             }
         } else if ch.is_ascii_whitespace() {
-            // Single space usually merges with the following token in BPE; count runs > 1
             let mut run = 1usize;
             while let Some(&next) = chars.peek() {
                 if next.is_ascii_whitespace() && next != '\n' {
@@ -74,7 +73,6 @@ pub fn estimate_tokens(text: &str) -> usize {
             }
             tokens += subwords.max(len.div_ceil(5));
         } else if ch.is_ascii_punctuation() {
-            // Common paired operators (::, ->, =>, ==, !=, <=, >=, &&, ||, //, /*) are 1 token
             let mut run = 1usize;
             while let Some(&next) = chars.peek() {
                 if next.is_ascii_punctuation() && run < 3 {
@@ -86,7 +84,6 @@ pub fn estimate_tokens(text: &str) -> usize {
             }
             tokens += 1;
         } else {
-            // Non-ASCII characters (Vietnamese diacritics, CJK, emoji) average ~1.5 tokens
             let mut non_ascii = 1usize;
             while let Some(&next) = chars.peek() {
                 if !next.is_ascii() && !next.is_whitespace() && non_ascii < 4 {
@@ -136,10 +133,11 @@ pub struct SavingsSummary {
     pub by_tool: BTreeMap<String, ToolMetrics>,
 }
 
-/// Tracks token savings across a session or workspace.
+/// Tracks token savings across a session and optionally persists lifetime metrics on disk.
 #[derive(Debug, Default, Clone)]
 pub struct SavingsTracker {
     by_tool: BTreeMap<String, ToolMetrics>,
+    persist_path: Option<PathBuf>,
 }
 
 impl SavingsTracker {
@@ -147,15 +145,56 @@ impl SavingsTracker {
         Self::default()
     }
 
+    /// Creates a tracker backed by a JSON file on disk, loading existing lifetime totals.
+    pub fn with_persistence(path: PathBuf) -> Self {
+        let mut tracker = Self {
+            by_tool: BTreeMap::new(),
+            persist_path: Some(path),
+        };
+        tracker.load_from_disk();
+        tracker
+    }
+
+    pub fn persist_path(&self) -> Option<&Path> {
+        self.persist_path.as_deref()
+    }
+
     pub fn record(&mut self, tool: &str, raw_tokens: usize, delivered_tokens: usize) {
         let entry = self.by_tool.entry(tool.to_string()).or_default();
         entry.calls += 1;
         entry.raw_tokens += raw_tokens;
         entry.delivered_tokens += delivered_tokens;
+        self.save_to_disk();
     }
 
     pub fn reset(&mut self) {
         self.by_tool.clear();
+        if let Some(ref p) = self.persist_path {
+            let _ = fs::remove_file(p);
+        }
+    }
+
+    fn load_from_disk(&mut self) {
+        let Some(ref path) = self.persist_path else {
+            return;
+        };
+        if let Ok(content) = fs::read_to_string(path) {
+            if let Ok(map) = serde_json::from_str::<BTreeMap<String, ToolMetrics>>(&content) {
+                self.by_tool = map;
+            }
+        }
+    }
+
+    fn save_to_disk(&self) {
+        let Some(ref path) = self.persist_path else {
+            return;
+        };
+        if let Some(parent) = path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        if let Ok(json) = serde_json::to_string_pretty(&self.by_tool) {
+            let _ = fs::write(path, json);
+        }
     }
 
     pub fn summary(&self) -> SavingsSummary {
@@ -191,13 +230,16 @@ impl SavingsTracker {
         if s.total_calls == 0 {
             return "TokenLyra stats: 0 calls recorded yet.".to_string();
         }
+        // Rough blended reference estimate (~$3 / 1M input tokens)
+        let est_usd = (s.total_saved_tokens as f64 / 1_000_000.0) * 3.0;
         let mut out = format!(
-            "TokenLyra Savings: {} saved ({:.1}% | raw {} -> delivered {} across {} calls)\n",
+            "TokenLyra Savings: {} saved ({:.1}% | raw {} -> delivered {} | {} calls | ~${:.4})\n",
             s.total_saved_tokens,
             s.savings_percent,
             s.total_raw_tokens,
             s.total_delivered_tokens,
-            s.total_calls
+            s.total_calls,
+            est_usd
         );
         for (tool, m) in &s.by_tool {
             out.push_str(&format!(
@@ -214,6 +256,7 @@ impl SavingsTracker {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]
     fn estimates_empty_and_code() {
@@ -225,13 +268,25 @@ mod tests {
     }
 
     #[test]
-    fn tracker_calculates_savings() {
-        let mut tracker = SavingsTracker::new();
-        tracker.record("lyra_read", 1000, 200);
-        tracker.record("lyra_filter", 500, 100);
-        let summary = tracker.summary();
+    fn tracker_calculates_savings_and_persists() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let stats_file = std::env::temp_dir().join(format!("tokenlyra_stats_{nanos}.json"));
+
+        {
+            let mut tracker = SavingsTracker::with_persistence(stats_file.clone());
+            tracker.record("lyra_read", 1000, 200);
+            tracker.record("lyra_filter", 500, 100);
+        }
+
+        let reloaded = SavingsTracker::with_persistence(stats_file.clone());
+        let summary = reloaded.summary();
         assert_eq!(summary.total_calls, 2);
         assert_eq!(summary.total_saved_tokens, 1200);
         assert!((summary.savings_percent - 80.0).abs() < 0.01);
+
+        let _ = fs::remove_file(&stats_file);
     }
 }

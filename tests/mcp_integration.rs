@@ -28,6 +28,11 @@ pub struct Engine {
 "#,
     )
     .unwrap();
+    fs::write(
+        root.join("src/caller.rs"),
+        "use crate::compute;\npub fn run() -> i32 { compute(5) }\n",
+    )
+    .unwrap();
 
     let mut engine = TokenLyraEngine::new(&root, false);
 
@@ -62,11 +67,11 @@ pub struct Engine {
     assert!(skel_text.contains("pub fn compute(x: i32) -> i32 { /* 4 lines */ }"));
     assert!(!skel_text.contains("let step2"));
 
-    // 4. Symbol extracts exact function
+    // 4. Global symbol search (without path!) extracts compute automatically
     let sym: Value = serde_json::from_str(
         &handle_json_line(
             &mut engine,
-            r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"lyra_symbol","arguments":{"path":"src/lib.rs","symbol":"compute"}}}"#,
+            r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"lyra_symbol","arguments":{"symbol":"compute"}}}"#,
         )
         .unwrap(),
     )
@@ -75,11 +80,23 @@ pub struct Engine {
     assert!(sym_text.contains("let step2 = step1 + 10;"));
     assert!(!sym_text.contains("pub struct Engine"));
 
-    // 5. Read once, then read cached unchanged
+    // 5. References finder locates caller.rs
+    let refs: Value = serde_json::from_str(
+        &handle_json_line(
+            &mut engine,
+            r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"lyra_refs","arguments":{"symbol":"compute"}}}"#,
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let refs_text = refs["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(refs_text.contains("src/caller.rs:"));
+
+    // 6. Read once, then read cached unchanged
     let r1: Value = serde_json::from_str(
         &handle_json_line(
             &mut engine,
-            r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"lyra_read","arguments":{"path":"src/lib.rs"}}}"#,
+            r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"lyra_read","arguments":{"path":"src/lib.rs"}}}"#,
         )
         .unwrap(),
     )
@@ -92,7 +109,7 @@ pub struct Engine {
     let r2: Value = serde_json::from_str(
         &handle_json_line(
             &mut engine,
-            r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"lyra_read","arguments":{"path":"src/lib.rs"}}}"#,
+            r#"{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"lyra_read","arguments":{"path":"src/lib.rs"}}}"#,
         )
         .unwrap(),
     )
@@ -102,11 +119,11 @@ pub struct Engine {
         .unwrap()
         .contains("CACHED UNCHANGED"));
 
-    // 6. Stats show saved tokens
+    // 7. Stats show saved tokens
     let stats: Value = serde_json::from_str(
         &handle_json_line(
             &mut engine,
-            r#"{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"lyra_stats","arguments":{}}}"#,
+            r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"lyra_stats","arguments":{}}}"#,
         )
         .unwrap(),
     )
